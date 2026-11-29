@@ -82,7 +82,11 @@ when adding or changing an API.
   Nitro's ThreadUtils/Logger for Windows (`NitroPlatform.cpp`),
   and registers our HybridObjects from `NitroNodeAutolinking.g.cpp`, generated
   from `nitro.json` by `scripts/generate-windows-autolinking.js` (`npm run
-  codegen`; nitrogen has no Windows target). OpenSSL: our static build,
+  codegen`; nitrogen has no Windows target). The app's other Nitro
+  libraries are built into this DLL too (one registry per DLL, and JS reaches
+  only this one): the vcxproj imports the app's
+  `windows/NitroLibraries.props` (next to its `.sln`), which lists their
+  shared items (`.vcxitems`). OpenSSL: our static build,
   `scripts/build-openssl-windows.ps1` (/MD, no renaming: the DLL exports only
   its WinRT entry points), downloaded by the vcxproj from an
   `openssl-windows-<version>-<n>` release (now `openssl-windows-3.6.2-2`; Apple's is `openssl-apple-3.6.2-2`;

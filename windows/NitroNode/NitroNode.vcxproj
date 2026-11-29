@@ -310,6 +310,13 @@
     <ClCompile Include="$(NitroNodeRoot)deps\fastpbkdf2\fastpbkdf2.c" />
     <ClCompile Include="$(NitroNodeRoot)deps\ada\ada.cpp" />
   </ItemGroup>
+  <!--
+    The app's other Nitro libraries, built into this DLL: Nitro has one registry
+    of HybridObjects per DLL, and JS reaches only the one of the DLL that
+    provides the NitroModules TurboModule, this one. The app lists their shared
+    items (.vcxitems) in windows\NitroLibraries.props, next to its .sln.
+  -->
+  <Import Project="$(SolutionDir)NitroLibraries.props" Condition="Exists('$(SolutionDir)NitroLibraries.props')" />
   <ItemGroup>
     <Midl Include="ReactPackageProvider.idl" />
   </ItemGroup>

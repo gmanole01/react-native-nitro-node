@@ -162,7 +162,15 @@ Without them those calls fail with `EPERM`. Files outside the app's container ne
 > [!WARNING]
 > Windows support through [react-native-windows](https://github.com/microsoft/react-native-windows) (New Architecture, 0.84) is experimental: it builds for x64, ARM64 and Win32, and the example's suites pass on ARM64 (Debug and Release). As Node there, `path` is `path.win32`, and `fs` and `url`'s `fileURLToPath()` / `pathToFileURL()` follow Windows' rules for `file:` URLs (`file:///C:/a` is `C:\a`, a host makes a UNC path).
 
-`windows/NitroNode` is a react-native-windows library project that autolinking picks up. `react-native-nitro-modules` has no Windows project, so this DLL builds Nitro's C++ core in and provides the `NitroModules` TurboModule its JavaScript installs Nitro through: another Nitro library on Windows would provide a second one. react-native-windows hands a library's DLL its JSI runtime through an ABI layer that can't wrap native memory in an `ArrayBuffer`, so on Windows every `ArrayBuffer` a native call returns (file contents, crypto output, …) is copied into one JavaScript allocates. Its `CallInvoker` doesn't catch what a JS callback throws either, so this library catches it and reports it to `ErrorUtils` (the red box), as React Native does on iOS and Android, rather than letting the app abort. OpenSSL comes as this library's prebuilt static build (`scripts/build-openssl-windows.ps1`), which the first build downloads from this repo's [`openssl-windows-3.6.2-2`](https://github.com/gmanole01/react-native-nitro-node/releases/tag/openssl-windows-3.6.2-2) release (about 60 MB, checked against its SHA-256).
+`windows/NitroNode` is a react-native-windows library project that autolinking picks up. `react-native-nitro-modules` has no Windows project, so this DLL builds Nitro's C++ core in and provides the `NitroModules` TurboModule its JavaScript installs Nitro through. The app's other Nitro libraries are built into the same DLL, since JavaScript reaches only the HybridObjects registered in it: a library ships its C++ as shared items (a `.vcxitems` that adds its sources and registers its HybridObjects), and the app lists them in `windows/NitroLibraries.props`, next to its `.sln`:
+
+```xml
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildThisFileDirectory)..\node_modules\some-nitro-library\windows\SomeNitroLibrary.vcxitems" />
+</Project>
+```
+
+react-native-windows hands a library's DLL its JSI runtime through an ABI layer that can't wrap native memory in an `ArrayBuffer`, so on Windows every `ArrayBuffer` a native call returns (file contents, crypto output, …) is copied into one JavaScript allocates. Its `CallInvoker` doesn't catch what a JS callback throws either, so this library catches it and reports it to `ErrorUtils` (the red box), as React Native does on iOS and Android, rather than letting the app abort. OpenSSL comes as this library's prebuilt static build (`scripts/build-openssl-windows.ps1`), which the first build downloads from this repo's [`openssl-windows-3.6.2-2`](https://github.com/gmanole01/react-native-nitro-node/releases/tag/openssl-windows-3.6.2-2) release (about 60 MB, checked against its SHA-256).
 
 ### Requirements
 
