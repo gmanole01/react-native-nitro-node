@@ -362,6 +362,9 @@
     "clean": "git clean -dfX",
     "release": "semantic-release",
     "build": "npm run typecheck && bob build",
+    "build:deps": "bash -c 'bash scripts/build-deps-apple.sh \"$@\" && bash scripts/build-deps-android.sh \"$@\"' --",
+    "build:deps:ios": "bash scripts/build-deps-apple.sh",
+    "build:deps:android": "bash scripts/build-deps-android.sh",
     "codegen": "nitrogen --logLevel=\"debug\" && node scripts/generate-windows-autolinking.js && npm run build",
     "postcodegen": "npm --prefix apps/mobile run pod"
   },
@@ -395,6 +398,7 @@
     "ios/**/*.swift",
     "ios/**/*.plist",
     "!ios/openssl",
+    "!ios/nitronode-deps",
     "windows/NitroNode.sln",
     "windows/ExperimentalFeatures.props",
     "windows/NitroNode",

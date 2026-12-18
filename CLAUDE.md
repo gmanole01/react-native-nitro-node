@@ -54,7 +54,9 @@ when adding or changing an API.
   (`deps/tlsuv/src/openssl/CMakeLists.txt` is patched for it).
 - c-ares on Apple platforms: `ios/Frameworks/c-ares.xcframework`, built from
   `deps/c-ares` by `scripts/build-cares-apple.sh` (iOS, simulator, macOS,
-  visionOS slices). The OpenSSL zip has the same slices; a new build of the
+  visionOS slices), its symbols renamed `rnnn_*` as the deps' (below), with
+  `ios/Frameworks/nitronode_cares_prefix.h` force-included in the pod in
+  both modes. The OpenSSL zip has the same slices; a new build of the
   same OpenSSL version is a new release `openssl-apple-<version>-<n>`
   (`openssl_release` and `openssl_sha256` in the podspec).
 - `deps/`: libuv, c-ares, tlsuv (vendored); blake3, ncrypto, simdutf
@@ -62,12 +64,46 @@ when adding or changing an API.
   brotli and zstd (git submodules), for zlib; ada (vendored, its release
   single-header files), for url. `package.json`'s `files` leaves
   out their tests, tools and other languages.
+- The deps are **prebuilt** on iOS/macOS/visionOS and Android, so an app
+  compiles only `cpp/` and Nitrogen's code: `deps/CMakeLists.txt` describes
+  them (libuv, tlsuv, Brotli, zstd, ada, simdutf, ncrypto, BLAKE3,
+  fastpbkdf2; c-ares on Android, Apple has its own xcframework), each a
+  static library; `scripts/build-deps-apple.sh` (every file with the
+  OpenSSL prefix header) makes `NitroNodeDeps.xcframework`,
+  `scripts/build-deps-android.sh` one `libnitronode_deps.a` per ABI (debug
+  info stripped, `ares_build.h` alongside). The podspec and
+  `android/build.gradle` download them, as OpenSSL, from the
+  `deps-apple-<n>` / `deps-android-<n>` releases (`deps_release`/`deps_sha256`,
+  `nitroNodeDepsRelease`/`nitroNodeDepsSha256`) into `ios/nitronode-deps` /
+  `android/nitronode-deps` (gitignored, `.sha256` stamp). A change to a dep
+  or its flags means a new build and a new `<n>`; `--install` puts a local
+  build there to test it first. `yarn build:deps:ios`, `build:deps:android`
+  and `build:deps` (both) run the scripts. On Apple platforms every global
+  symbol is renamed `rnnn_*` (`scripts/apple-symbol-prefix.sh`, OpenSSL's
+  technique): the libraries end up in the app's binary with every other
+  pod's, and react-native-quick-crypto, for one, has its own ncrypto,
+  simdutf, BLAKE3 and fastpbkdf2. C symbols get a link-level alias (`ld -r`,
+  the original made local); C++ is renamed at compile time by macros on its
+  namespaces (`ncrypto`, `simdutf`, `ada` → `rnnn_*`); the zip's
+  `nitronode_deps_prefix.h` (public C names + those macros) is force-included
+  in the pod, prebuilt mode only, and the build fails if a symbol is left
+  unprefixed. Android needs none of this: `--exclude-libs,ALL` keeps them
+  inside `libNitroNode.so`. The example app always compiles the deps from
+  source (its Podfile and `gradle.properties`). `NITRONODE_DEPS_FROM_SOURCE=1` (pod install)
+  and `nitroNodeDepsFromSource=true` (Gradle) compile them from source:
+  Android through the same `deps/CMakeLists.txt`, the podspec through its
+  `deps_source_files`. Measured (Dec 2026): the deps were ~11-16% of the
+  pod's compile time; on Android c-ares' CMake checks alone were ~15 s of
+  configure per ABI. Most of the rest is Nitrogen's specs and `cpp/crypto`
+  (JSI/NitroModules headers in every file), which can't be prebuilt: they
+  depend on the app's React Native and Nitro versions. Windows still builds
+  the deps from source.
 - `zlib` (git submodule, 1.3.1) in `deps/` is for Windows only: iOS and
   Android use the system's.
 - `windows/`: the react-native-windows library (`NitroNode.sln`,
   `NitroNode/NitroNode.vcxproj`, a WinRT DLL from RNW 0.84's `cpp-lib`
   template; autolinking finds it). It builds everything from source, as the
-  podspec does: `cpp/`, Nitrogen's `shared/` code, `deps/`, and Nitro's own
+  podspec can: `cpp/`, Nitrogen's `shared/` code, `deps/`, and Nitro's own
   C++ core, which react-native-nitro-modules has no Windows project for.
   `scripts/prepare-nitro-windows.js` (run by MSBuild) copies that core flat
   into `windows/NitroNode/obj/nitro/NitroModules` and patches its

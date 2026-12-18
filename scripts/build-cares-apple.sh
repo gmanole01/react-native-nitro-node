@@ -5,6 +5,11 @@
 # NitroNode.podspec vendors. Android builds the same sources with CMake
 # (android/CMakeLists.txt).
 #
+# Its global symbols are renamed to rnnn_* (scripts/apple-symbol-prefix.sh),
+# so another library in the app with its own c-ares can't clash with ours;
+# ios/Frameworks/nitronode_cares_prefix.h, which the pod force-includes,
+# makes our code call them by those names.
+#
 # Usage: scripts/build-cares-apple.sh
 
 set -euo pipefail
@@ -14,23 +19,25 @@ SRC="$ROOT/deps/c-ares"
 WORK="$ROOT/build/cares-apple"
 OUT="$ROOT/ios/Frameworks/c-ares.xcframework"
 JOBS="$(sysctl -n hw.ncpu)"
+# shellcheck source=apple-symbol-prefix.sh
+source "$ROOT/scripts/apple-symbol-prefix.sh"
 
 # The platforms in NitroNode.podspec. Deployment targets are at or below ours:
 # a static archive built for an older minimum links into a newer app, not the
 # reverse.
 #
-# variant | sdk | CMAKE_SYSTEM_NAME | archs | target triple suffix
+# variant | sdk | CMAKE_SYSTEM_NAME | ld platform_version | archs | target triple suffix
 SLICES=(
-  "ios-arm64|iphoneos|iOS|arm64|apple-ios13.0"
-  "ios-arm64_x86_64-simulator|iphonesimulator|iOS|arm64 x86_64|apple-ios13.0-simulator"
-  "macos-arm64_x86_64|macosx|Darwin|arm64 x86_64|apple-macos11.0"
-  "xros-arm64|xros|visionOS|arm64|apple-xros1.0"
-  "xros-arm64_x86_64-simulator|xrsimulator|visionOS|arm64 x86_64|apple-xros1.0-simulator"
+  "ios-arm64|iphoneos|iOS|ios|arm64|apple-ios13.0"
+  "ios-arm64_x86_64-simulator|iphonesimulator|iOS|ios-simulator|arm64 x86_64|apple-ios13.0-simulator"
+  "macos-arm64_x86_64|macosx|Darwin|macos|arm64 x86_64|apple-macos11.0"
+  "xros-arm64|xros|visionOS|xros|arm64|apple-xros1.0"
+  "xros-arm64_x86_64-simulator|xrsimulator|visionOS|xros-simulator|arm64 x86_64|apple-xros1.0-simulator"
 )
 
 # Builds libcares.a for one arch of one slice.
 build_arch() {
-  local sdk="$1" system="$2" arch="$3" triple_suffix="$4" out="$5"
+  local sdk="$1" system="$2" platform="$3" arch="$4" triple_suffix="$5" out="$6"
   local sysroot
   sysroot="$(xcrun --sdk "$sdk" --show-sdk-path)"
 
@@ -54,6 +61,11 @@ build_arch() {
     >"$out.configure.log"
   cmake --build "$out" -j"$JOBS" >"$out.build.log" 2>&1
   cmake --install "$out" >"$out.install.log"
+
+  local min="${triple_suffix##*-apple-}"
+  min="$(echo "${min%-simulator}" | tr -dc '0-9.')"
+  prefix_archive "$out/libcares.a" "$arch" "$platform" "$sdk" "$min" "$out/install/lib/libcares.a"
+  check_prefixed "$out/libcares.a" "$arch"
 }
 
 rm -rf "$WORK"
@@ -61,13 +73,13 @@ mkdir -p "$WORK"
 create_args=()
 
 for slice in "${SLICES[@]}"; do
-  IFS='|' read -r variant sdk system archs triple_suffix <<<"$slice"
+  IFS='|' read -r variant sdk system platform archs triple_suffix <<<"$slice"
   echo "==> Building $variant"
   arch_libs=()
   for arch in $archs; do
     out="$WORK/$variant/$arch"
-    build_arch "$sdk" "$system" "$arch" "$triple_suffix" "$out"
-    arch_libs+=("$out/install/lib/libcares.a")
+    build_arch "$sdk" "$system" "$platform" "$arch" "$triple_suffix" "$out"
+    arch_libs+=("$out/libcares.a")
   done
 
   mkdir -p "$WORK/lib/$variant"
@@ -78,4 +90,12 @@ done
 
 rm -rf "$OUT"
 xcrun xcodebuild -create-xcframework "${create_args[@]}" -output "$OUT"
+
+# The header the pod force-includes: c-ares' public API, renamed
+cat "$WORK"/*/*/libcares.a.symbols | sort -u >"$WORK/symbols.txt"
+write_prefix_header "$ROOT/ios/Frameworks/nitronode_cares_prefix.h" scripts/build-cares-apple.sh "$WORK/symbols.txt" \
+  -target arm64-apple-ios13.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" \
+  -I"$WORK/ios-arm64/arm64/install/include" \
+  -- ares.h
+echo "==> $ROOT/ios/Frameworks/nitronode_cares_prefix.h"
 echo "==> $OUT"

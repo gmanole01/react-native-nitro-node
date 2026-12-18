@@ -8,65 +8,32 @@ set(CMAKE_CXX_STANDARD 20)
 # Enable Raw Props parsing in react-native (for Nitro Views)
 add_compile_options(-DRN_SERIALIZABLE_STATE=1)
 
-# BLAKE3 sources - architecture-specific SIMD support
-set(BLAKE3_SOURCES
-        ../deps/blake3/c/blake3.c
-        ../deps/blake3/c/blake3_dispatch.c
-        ../deps/blake3/c/blake3_portable.c
-)
-
-if(CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
-        # ARM64 uses NEON intrinsics (auto-detected via IS_AARCH64 in blake3_impl.h)
-        list(APPEND BLAKE3_SOURCES ../deps/blake3/c/blake3_neon.c)
-elseif(CMAKE_ANDROID_ARCH_ABI STREQUAL "x86" OR CMAKE_ANDROID_ARCH_ABI STREQUAL "x86_64")
-        # Disable x86 SIMD - would require assembly files we don't compile
-        # Falls back to portable C implementation
-        add_definitions(-DBLAKE3_NO_SSE2 -DBLAKE3_NO_SSE41 -DBLAKE3_NO_AVX2 -DBLAKE3_NO_AVX512)
-endif()
-
-# OpenSSL, from the openssl-static prefab (see build.gradle). Found before
-# tlsuv, which links it too.
+# OpenSSL, from the openssl-static prefab (see build.gradle)
 find_package(opensslstatic REQUIRED CONFIG)
 
-set(LIBUV_SRC "../deps/libuv")
-set(LIBUV_BUILD "${CMAKE_BINARY_DIR}/libuv_build")
-add_subdirectory(${LIBUV_SRC} ${LIBUV_BUILD})
-
-# tlsuv looks for this target first. Without it, it asks pkg-config for a
-# system libuv: missing on most machines, and the host's (e.g. Homebrew's)
-# headers where there is one.
-add_library(libuv::uv ALIAS uv)
-
-set(TLSUV_HTTP OFF CACHE BOOL "disable HTTP support" FORCE)
-set(TLSUV_TLSLIB "openssl" CACHE STRING "TLS implementation library ${supported_tls_libs}" FORCE)
-set(TLSUV_SRC "../deps/tlsuv")
-set(TLSUV_BUILD "${CMAKE_BINARY_DIR}/tlsuv_build")
-add_subdirectory(${TLSUV_SRC} ${TLSUV_BUILD})
-
-set(CARES_SRC "../deps/c-ares")
-set(CARES_BUILD "${CMAKE_BINARY_DIR}/cares_build")
-add_subdirectory(${CARES_SRC} ${CARES_BUILD})
-
-# Define C++ library and add all sources
-# Brotli and zstd, for zlib: static archives inside this .so, their symbols
-# kept out of its dynamic table by --exclude-libs (see below)
-file(GLOB BROTLI_SOURCES
-        "../deps/brotli/c/common/*.c"
-        "../deps/brotli/c/dec/*.c"
-        "../deps/brotli/c/enc/*.c")
-add_library(nitro_brotli STATIC ${BROTLI_SOURCES})
-target_include_directories(nitro_brotli PUBLIC "../deps/brotli/c/include")
-set_target_properties(nitro_brotli PROPERTIES C_VISIBILITY_PRESET hidden POSITION_INDEPENDENT_CODE ON)
-
-file(GLOB ZSTD_SOURCES
-        "../deps/zstd/lib/common/*.c"
-        "../deps/zstd/lib/compress/*.c"
-        "../deps/zstd/lib/decompress/*.c")
-add_library(nitro_zstd STATIC ${ZSTD_SOURCES})
-target_include_directories(nitro_zstd PUBLIC "../deps/zstd/lib")
-# no x86 assembly, no legacy formats; multithreading (ZSTD_c_nbWorkers), as Node
-target_compile_definitions(nitro_zstd PRIVATE ZSTD_DISABLE_ASM=1 ZSTD_LEGACY_SUPPORT=0 ZSTD_MULTITHREAD=1)
-set_target_properties(nitro_zstd PROPERTIES C_VISIBILITY_PRESET hidden POSITION_INDEPENDENT_CODE ON)
+# Our C/C++ dependencies (deps/CMakeLists.txt: libuv, tlsuv, c-ares, Brotli,
+# zstd, ada, simdutf, ncrypto, BLAKE3, fastpbkdf2). Prebuilt by default:
+# NITRONODE_DEPS_DIR is the libnitronode_deps.a of every ABI that
+# build.gradle downloads (scripts/build-deps-android.sh), so only our own code
+# compiles here. Without it (nitroNodeDepsFromSource=true) they are built from
+# deps/, as the prebuilt is.
+if(NITRONODE_DEPS_DIR)
+        add_library(nitronode_deps STATIC IMPORTED)
+        set_target_properties(nitronode_deps PROPERTIES
+                IMPORTED_LOCATION "${NITRONODE_DEPS_DIR}/${CMAKE_ANDROID_ARCH_ABI}/lib/libnitronode_deps.a")
+        # c-ares' generated ares_build.h
+        target_include_directories(nitronode_deps INTERFACE "${NITRONODE_DEPS_DIR}/${CMAKE_ANDROID_ARCH_ABI}/include")
+else()
+        if(CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
+                set(NITRONODE_DEPS_ARCH arm64)
+        elseif(CMAKE_ANDROID_ARCH_ABI STREQUAL "armeabi-v7a")
+                set(NITRONODE_DEPS_ARCH armv7)
+        else()
+                set(NITRONODE_DEPS_ARCH ${CMAKE_ANDROID_ARCH_ABI})
+        endif()
+        set(NITRONODE_DEPS_CARES ON)
+        add_subdirectory(../deps ${CMAKE_BINARY_DIR}/nitronode_deps_build)
+endif()
 
 add_library(${PACKAGE_NAME} SHARED
         src/main/cpp/cpp-adapter.cpp
@@ -87,7 +54,6 @@ add_library(${PACKAGE_NAME} SHARED
         ../cpp/zlib/HybridZlib.cpp
         ../cpp/zlib/CompressionContexts.cpp
         ../cpp/url/HybridUrl.cpp
-        ../deps/ada/ada.cpp
 
         # crypto
         ../cpp/crypto/argon2/HybridArgon2.cpp
@@ -129,14 +95,6 @@ add_library(${PACKAGE_NAME} SHARED
         ../cpp/crypto/x509/HybridX509Certificate.cpp
         ../cpp/crypto/utils/HybridUtils.cpp
         ../cpp/crypto/utils/QuickCryptoUtils.cpp
-
-        # crypto deps
-        ${BLAKE3_SOURCES}
-        ../deps/fastpbkdf2/fastpbkdf2.c
-        ../deps/ncrypto/src/aead.cpp
-        ../deps/ncrypto/src/engine.cpp
-        ../deps/ncrypto/src/ncrypto.cpp
-        ../deps/simdutf/src/simdutf.cpp
 )
 
 # Add Nitrogen specs :)
@@ -190,13 +148,14 @@ include_directories(
         "../deps/fastpbkdf2"
         "../deps/ncrypto/include"
         "../deps/simdutf/include"
-        "../deps/simdutf/src"
 )
 
 target_include_directories(${PACKAGE_NAME} PRIVATE
         ../deps/libuv/include
         ../deps/c-ares/include
         ../deps/tlsuv/include
+        ../deps/brotli/c/include
+        ../deps/zstd/lib
 )
 
 find_library(LOG_LIB log)
@@ -207,16 +166,12 @@ target_link_libraries(
         ${LOG_LIB}
         android
         z # <-- the system zlib, for zlib
-        nitro_brotli # <-- Brotli, for zlib
-        nitro_zstd # <-- zstd, for zlib
-        uv
-        tlsuv
-        c-ares
+        nitronode_deps # <-- libuv, tlsuv, c-ares, Brotli, zstd, ada, simdutf, ncrypto, BLAKE3, fastpbkdf2
         opensslstatic::ssl # <-- OpenSSL   (SSL)
         opensslstatic::crypto # <-- OpenSSL   (Crypto)
 )
 
-# Keep every symbol we pull in from a static archive — i.e. all of OpenSSL — out
+# Keep every symbol we pull in from a static archive — all of OpenSSL and our deps — out
 # of this .so's dynamic symbol table, so our OpenSSL and another library's
 # OpenSSL cannot interpose on each other at runtime. Symbols from our own
 # sources are unaffected, so the Nitro/JNI entry points stay exported.

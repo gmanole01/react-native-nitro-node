@@ -78,3 +78,7 @@ tsconfig.tsbuildinfo
 
 # OpenSSL for iOS, downloaded by NitroNode.podspec
 ios/openssl/
+
+# NitroNode's prebuilt dependencies (scripts/build-deps-*.sh), downloaded
+android/nitronode-deps/
+ios/nitronode-deps/

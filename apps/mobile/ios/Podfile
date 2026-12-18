@@ -8,6 +8,11 @@ require Pod::Executable.execute_command('node', ['-p',
 platform :ios, min_ios_version_supported
 prepare_react_native_project!
 
+# The example always compiles NitroNode's dependencies from deps/, not the
+# prebuilt NitroNodeDeps.xcframework: it tests the code in the repo, and works
+# before a deps-apple-<n> release exists
+ENV['NITRONODE_DEPS_FROM_SOURCE'] = '1'
+
 linkage = ENV['USE_FRAMEWORKS']
 if linkage != nil
   Pod::UI.puts "Configuring Pod with #{linkage}ally linked Frameworks".green

@@ -30,7 +30,7 @@ server.listen(8080, '0.0.0.0', () => {
 });
 ```
 
-Underneath is **[libuv](https://libuv.org)**, the C library behind Node.js's own event loop, with **[c-ares](https://c-ares.org)** for DNS, **[OpenSSL 3](https://www.openssl.org)** for TLS and crypto, and zlib, **[Brotli](https://github.com/google/brotli)** and **[zstd](https://github.com/facebook/zstd)** for compression, as in Node. The library compiles them into your app and exposes them to JavaScript through **[Nitro Modules](https://nitro.margelo.com)**, with direct JSI bindings and no bridge.
+Underneath is **[libuv](https://libuv.org)**, the C library behind Node.js's own event loop, with **[c-ares](https://c-ares.org)** for DNS, **[OpenSSL 3](https://www.openssl.org)** for TLS and crypto, and zlib, **[Brotli](https://github.com/google/brotli)** and **[zstd](https://github.com/facebook/zstd)** for compression, as in Node. The library links them into your app and exposes them to JavaScript through **[Nitro Modules](https://nitro.margelo.com)**, with direct JSI bindings and no bridge.
 
 ## ✨ Features
 
@@ -67,6 +67,10 @@ cd macos && pod install
 ```
 
 Android needs no extra steps; autolinking picks the library up. OpenSSL comes prebuilt, so there is nothing else to install: on iOS and macOS, `pod install` downloads this library's static build, and on Android it's the [`openssl-static`](https://central.sonatype.com/artifact/io.github.ronickg/openssl-static) Maven package.
+
+The other C/C++ libraries (libuv, tlsuv, c-ares, Brotli, zstd, ada, simdutf, ncrypto, BLAKE3, fastpbkdf2) come prebuilt too, as static libraries: `pod install` and the first Gradle build download them from this repo's [`deps-apple-1`](https://github.com/gmanole01/react-native-nitro-node/releases/tag/deps-apple-1) and [`deps-android-1`](https://github.com/gmanole01/react-native-nitro-node/releases/tag/deps-android-1) releases (about 10 and 6 MB, checked against their SHA-256), so your app compiles only this library's own code. On iOS and macOS their symbols are renamed (`rnnn_*`, as OpenSSL's), so they don't clash with other libraries in your app that bundle their own copies (react-native-quick-crypto, for example). They are not tied to a React Native or Nitro version: they don't use JSI or React Native, which is why the rest can't be prebuilt the same way. To compile them from source instead, set `NITRONODE_DEPS_FROM_SOURCE=1` when you run `pod install`, and `nitroNodeDepsFromSource=true` in your app's `android/gradle.properties`.
+
+Building is faster still with a cache and with fewer Android ABIs: in a debug build, `reactNativeArchitectures=arm64-v8a` in `android/gradle.properties` (or just your emulator's ABI) builds the native code once instead of four times, and `:ccache_enabled => true` in the Podfile's `react_native_post_install` (with [ccache](https://ccache.dev) installed) reuses what an earlier build compiled.
 
 The XSalsa20 ciphers of `crypto` need [libsodium](https://libsodium.org), which is left out by default. To build it in, set `SODIUM_ENABLED=1` when you run `pod install`, and `sodiumEnabled=true` in your app's `android/gradle.properties`.
 

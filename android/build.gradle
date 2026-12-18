@@ -38,6 +38,56 @@ def getExtOrIntegerDefault(name) {
 def sodiumEnabled = hasProperty('sodiumEnabled') ? project.property('sodiumEnabled').toBoolean() : false // Default to false
 logger.warn("[react-native-nitro-node] Has libsodium ${sodiumEnabled ? "enabled" : "disabled"}!")
 
+// Our C/C++ dependencies (deps/CMakeLists.txt: libuv, tlsuv, c-ares, Brotli,
+// zstd, ada, simdutf, ncrypto, BLAKE3, fastpbkdf2), prebuilt for every ABI by
+// scripts/build-deps-android.sh, so an app compiles only our own code.
+// Downloaded while this file is evaluated, as NitroNode.podspec does OpenSSL;
+// a new build is a new release, deps-android-<n>, and the checksum, kept
+// next to the extracted files, says when the one in nitronode-deps is
+// outdated. nitroNodeDepsFromSource=true in the app's gradle.properties
+// builds them from deps/ instead.
+def nitroNodeDepsFromSource = hasProperty('nitroNodeDepsFromSource') ? project.property('nitroNodeDepsFromSource').toBoolean() : false
+def nitroNodeDepsRelease = "deps-android-1"
+def nitroNodeDepsSha256 = "4d6a298ba159a94004bbc7f220b5be787e8673eaf0d6700a4de5dec5c9f4398d"
+def nitroNodeDepsDir = file("nitronode-deps")
+
+if (!nitroNodeDepsFromSource) {
+  def stamp = new File(nitroNodeDepsDir, ".sha256")
+  if (!stamp.exists() || stamp.text.trim() != nitroNodeDepsSha256) {
+    def url = "https://github.com/gmanole01/react-native-nitro-node/releases/download/${nitroNodeDepsRelease}/NitroNodeDeps-android.zip"
+    def archive = file("NitroNodeDeps-android.zip")
+    logger.lifecycle("[NitroNode] Downloading prebuilt dependencies (${nitroNodeDepsRelease})...")
+    def attempt = 0
+    while (true) {
+      try {
+        def connection = new URL(url).openConnection()
+        connection.connectTimeout = 30000
+        connection.readTimeout = 120000
+        connection.inputStream.withStream { input -> archive.withOutputStream { it << input } }
+        break
+      } catch (IOException e) {
+        if (++attempt >= 3) throw new GradleException("[NitroNode] Failed to download ${url}", e)
+      }
+    }
+
+    def digest = java.security.MessageDigest.getInstance("SHA-256")
+    archive.eachByte(65536) { buffer, length -> digest.update(buffer, 0, length) }
+    def actual = digest.digest().encodeHex().toString()
+    if (actual != nitroNodeDepsSha256) {
+      archive.delete()
+      throw new GradleException("[NitroNode] Prebuilt dependencies checksum mismatch: expected ${nitroNodeDepsSha256}, got ${actual}")
+    }
+
+    project.delete(nitroNodeDepsDir)
+    project.copy {
+      from zipTree(archive)
+      into nitroNodeDepsDir
+    }
+    archive.delete()
+    stamp.text = nitroNodeDepsSha256
+  }
+}
+
 android {
   namespace "com.margelo.nitro.node"
 
@@ -55,7 +105,9 @@ android {
         arguments "-DANDROID_STL=c++_shared",
                   "-DSODIUM_ENABLED=${sodiumEnabled}",
                   "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
-                  "-DCMAKE_PREFIX_PATH=/opt/homebrew"
+                  "-DCMAKE_PREFIX_PATH=/opt/homebrew",
+                  // empty: from source (always passed, as CMake's cache keeps the last value)
+                  "-DNITRONODE_DEPS_DIR=${nitroNodeDepsFromSource ? "" : nitroNodeDepsDir.absolutePath}"
         abiFilters (*reactNativeArchitectures())
 
         buildTypes {

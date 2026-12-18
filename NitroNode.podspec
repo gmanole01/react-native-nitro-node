@@ -58,6 +58,41 @@ Pod::Spec.new do |s|
     File.write(openssl_stamp, openssl_sha256)
   end
 
+  # Our C/C++ dependencies (deps/CMakeLists.txt: libuv, tlsuv, Brotli, zstd,
+  # ada, simdutf, ncrypto, BLAKE3, fastpbkdf2), prebuilt for every slice by
+  # scripts/build-deps-apple.sh as NitroNodeDeps.xcframework, so an app
+  # compiles only our own code. Their symbols are renamed rnnn_*, as
+  # OpenSSL's, and nitronode_deps_prefix.h (in the zip) is force-included.
+  # Downloaded as OpenSSL is, from this repo's deps-apple-<n> release.
+  # NITRONODE_DEPS_FROM_SOURCE=1 before `pod install` compiles them from
+  # deps/ in this pod instead.
+  deps_from_source = ENV['NITRONODE_DEPS_FROM_SOURCE'] == '1'
+  Pod::UI.puts("[NitroNode] dependencies #{deps_from_source ? "from source" : "prebuilt"}")
+  deps_release = "deps-apple-1"
+  deps_sha256 = "6f45d9d24abc539b1475374cb7a3b7929547b8c4a6995a6fc11e5e9b2d7edd57"
+  deps_dir = File.join(__dir__, "ios", "nitronode-deps")
+  deps_stamp = File.join(deps_dir, ".sha256")
+
+  unless deps_from_source || (File.exist?(deps_stamp) && File.read(deps_stamp).strip == deps_sha256)
+    archive = File.join(__dir__, "ios", "NitroNodeDeps-apple.zip")
+    url = "https://github.com/gmanole01/react-native-nitro-node/releases/download/#{deps_release}/NitroNodeDeps-apple.zip"
+
+    Pod::UI.puts "[NitroNode] Downloading prebuilt dependencies (#{deps_release})..."
+    FileUtils.mkdir_p(File.join(__dir__, "ios"))
+    FileUtils.rm_rf(deps_dir)
+    system("curl -sSfL --retry 3 --retry-all-errors --connect-timeout 30 --max-time 600 -o #{archive.shellescape} #{url.shellescape}") || raise("[NitroNode] Failed to download the prebuilt dependencies")
+
+    actual = Digest::SHA256.file(archive).hexdigest
+    unless actual == deps_sha256
+      File.delete(archive)
+      raise "[NitroNode] Prebuilt dependencies checksum mismatch: expected #{deps_sha256}, got #{actual}"
+    end
+
+    system("unzip -q #{archive.shellescape} -d #{deps_dir.shellescape}") || raise("[NitroNode] Failed to extract the prebuilt dependencies")
+    File.delete(archive)
+    File.write(deps_stamp, deps_sha256)
+  end
+
   # crypto: libsodium (XSalsa20 ciphers), off by default. Set SODIUM_ENABLED=1
   # before `pod install` to build it in.
   sodium_enabled = ENV['SODIUM_ENABLED'] == '1'
@@ -117,14 +152,16 @@ Pod::Spec.new do |s|
   # react-native-quick-crypto's, with its file names (QuickCryptoUtils.hpp,
   # HybridCipher.hpp, CipherArgs.hpp...): with both libraries in an app, its
   # files would include ours. USE_HEADERMAP = NO below is the other direction.
-  s.source_files = [
+  source_files = [
     # Implementation (Swift)
     "ios/**/*.{swift}",
     # Autolinking/Registration (Objective-C++)
     "ios/**/*.{m,mm}",
     # Implementation (C++ objects)
     "cpp/**/*.{c,cpp}",
-    
+  ]
+  # The dependencies, when they are not prebuilt (see deps_from_source)
+  deps_source_files = [
     # libuv
     "deps/libuv/src/*.c",
     "deps/libuv/src/unix/async.c",
@@ -185,9 +222,12 @@ Pod::Spec.new do |s|
     # url: ada, the WHATWG URL parser Node uses
     "deps/ada/ada.cpp",
   ]
+  source_files += deps_source_files if deps_from_source
   if sodium_enabled
-    s.source_files += ["ios/libsodium-stable/src/libsodium/**/*.{h,c}"]
+    source_files += ["ios/libsodium-stable/src/libsodium/**/*.{h,c}"]
   end
+  # A spec's attributes can only be assigned, not appended to
+  s.source_files = source_files
 
   s.exclude_files = [
     # BLAKE3's x86 SIMD implementations use Intel intrinsics, which don't
@@ -232,10 +272,12 @@ Pod::Spec.new do |s|
   ]
 
   # Add vendored xcframeworks
-  s.vendored_frameworks = [
+  vendored_frameworks = [
     "ios/Frameworks/c-ares.xcframework",
     "ios/openssl/NitroNodeOpenSSL.xcframework",
   ]
+  vendored_frameworks << "ios/nitronode-deps/NitroNodeDeps.xcframework" unless deps_from_source
+  s.vendored_frameworks = vendored_frameworks
   # tlsuv verifies certificates with Apple's trust store
   s.frameworks = "Security", "CoreFoundation"
   # the system zlib, for zlib
@@ -299,8 +341,12 @@ Pod::Spec.new do |s|
   definitions += ' BLSALLOC_SODIUM=1' if sodium_enabled
 
   # Every file calls OpenSSL by its renamed symbols: a missed rename is a link
-  # error, never a silent bind to another OpenSSL
+  # error, never a silent bind to another OpenSSL. The same for c-ares and the
+  # prebuilt deps (scripts/apple-symbol-prefix.sh), whose symbols are renamed
+  # rnnn_* too: compiled from source they keep their names, as before.
   force_include = "-include \"#{openssl_prefix_header}\""
+  force_include += " -include \"#{File.join(__dir__, "ios", "Frameworks", "nitronode_cares_prefix.h")}\""
+  force_include += " -include \"#{File.join(deps_dir, "nitronode_deps_prefix.h")}\"" unless deps_from_source
 
   s.pod_target_xcconfig = {
     'HEADER_SEARCH_PATHS' => header_search_paths.join(' '),

@@ -1,0 +1,122 @@
+# Renames the global symbols of a static library to rnnn_*, as
+# scripts/build-openssl-apple.sh does OpenSSL's. Sourced by
+# scripts/build-deps-apple.sh and scripts/build-cares-apple.sh.
+#
+# Why: on Apple platforms NitroNode's static libraries are linked into the
+# app's binary together with every other pod's. Another library compiling
+# its own libuv, zstd, c-ares, ncrypto... (react-native-quick-crypto has
+# ncrypto, simdutf, BLAKE3 and fastpbkdf2) would clash with ours: a duplicate
+# symbol error, or ld binding our code to its copy, built for another OpenSSL
+# or another version. With rnnn_* nothing else defines our names.
+#
+# C symbols are renamed at link level (an alias, the original made local),
+# which also covers the internal ones; a prefix header, force-included in the
+# pod, makes our code call the public ones by their new names. C++ is renamed
+# at compile time instead, by a macro on its namespace (NAMESPACE_FLAGS), in
+# the library's build and in the header alike.
+
+SYMBOL_PREFIX="rnnn_"
+
+# The C++ namespaces of the deps, renamed by macro
+PREFIXED_NAMESPACES=(ncrypto simdutf ada)
+NAMESPACE_FLAGS=""
+for ns in "${PREFIXED_NAMESPACES[@]}"; do
+  NAMESPACE_FLAGS="$NAMESPACE_FLAGS -D$ns=$SYMBOL_PREFIX$ns"
+done
+
+# prefix_archive <out.a> <arch> <platform> <sdk> <min> <in.a>...
+#
+# Links the archives into a single object in which every external symbol is
+# renamed: rnnn_<name> is an alias of it and <name> becomes local. Kept as
+# they are: weak definitions (inline and template code, which every library
+# has its own copy of and ld coalesces) and names already holding the prefix
+# (the renamed namespaces). Common symbols are made local with no alias: ld64
+# would emit an undefined alias for them.
+# Writes <out.a>.symbols: the names that got an alias, without the leading _.
+prefix_archive() {
+  local out="$1" arch="$2" platform="$3" sdk="$4" min="$5"
+  shift 5
+  local work="${out%.a}.prefix"
+  rm -rf "$work"
+  mkdir -p "$work"
+
+  # nm -m: "(__TEXT,__text) external _uv_run", "weak external", "private
+  # external" (hidden: ld -r makes those local by itself), "(common) ..."
+  xcrun nm -m -g --defined-only -arch "$arch" "$@" 2>/dev/null |
+    awk -v p="$SYMBOL_PREFIX" '
+      / external _/ && !/private external/ && !/weak external/ {
+        name = $NF
+        if (index(name, p) > 0) next
+        common = ($0 ~ /\(common\)/) ? 1 : 0
+        print common, name
+      }' | sort -u -k2 >"$work/nm.txt"
+  awk '{print $2}' "$work/nm.txt" >"$work/unexported.txt"
+  awk -v p="_$SYMBOL_PREFIX" '$1 == 0 {print $2" "p substr($2, 2)}' "$work/nm.txt" >"$work/aliases.txt"
+
+  xcrun ld -r -o "$work/all.o" \
+    -all_load "$@" \
+    -arch "$arch" \
+    -syslibroot "$(xcrun --sdk "$sdk" --show-sdk-path)" \
+    -platform_version "$platform" "$min" "$min" \
+    -alias_list "$work/aliases.txt" \
+    -unexported_symbols_list "$work/unexported.txt"
+
+  rm -f "$out"
+  xcrun libtool -static -no_warning_for_no_symbols -o "$out" "$work/all.o"
+  awk '{print substr($1, 2)}' "$work/aliases.txt" >"$out.symbols"
+}
+
+# check_prefixed <lib.a> <arch>
+#
+# Fails if the library still has an external, non-weak symbol without the
+# prefix: one another library could clash with.
+check_prefixed() {
+  local lib="$1" arch="$2" left
+  left="$(xcrun nm -m -g --defined-only -arch "$arch" "$lib" 2>/dev/null |
+    awk -v p="$SYMBOL_PREFIX" '/ external _/ && !/private external/ && !/weak external/ && index($NF, p) == 0 {print $NF}')"
+  if [ -n "$left" ]; then
+    echo "error: $lib ($arch) still exports symbols without the $SYMBOL_PREFIX prefix:" >&2
+    echo "$left" | head -20 >&2
+    return 1
+  fi
+}
+
+# write_prefix_header <out.h> <title> <symbols> <cc-args...> -- <header>...
+#
+# Writes the header that makes code call the renamed symbols. Only symbols
+# named in the library's public headers get a #define: the macros apply to
+# every token of every file in the pod, so renaming an internal name could
+# clobber one of our identifiers. Identifiers are taken from the preprocessed
+# headers (some names are made by token pasting), and names the headers
+# themselves #define are skipped: the macro already leads to a renamed symbol.
+write_prefix_header() {
+  local out="$1" title="$2" symbols="$3"
+  shift 3
+  local cc_args=()
+  while [ "$1" != "--" ]; do
+    cc_args+=("$1")
+    shift
+  done
+  shift
+  local work
+  work="$(mktemp -d)"
+
+  for h in "$@"; do echo "#include <$h>"; done >"$work/all.h"
+  xcrun clang -E "${cc_args[@]}" -x c "$work/all.h" -o "$work/all.pp"
+  grep -ohE '\b[A-Za-z_][A-Za-z0-9_]*\b' "$work/all.pp" | sort -u >"$work/idents"
+  # The files the preprocessor read (its line markers), for their #defines
+  sed -nE 's/^# [0-9]+ "([^"<]+)".*/\1/p' "$work/all.pp" | sort -u |
+    while read -r f; do [ -f "$f" ] && cat "$f"; done |
+    sed -nE 's/^[[:space:]]*#[[:space:]]*define[[:space:]]+([A-Za-z_][A-Za-z0-9_]*).*/\1/p' |
+    sort -u >"$work/macros"
+  sort -u "$symbols" >"$work/symbols"
+
+  {
+    echo "// Generated by $title — do not edit."
+    echo "#pragma once"
+    comm -12 "$work/symbols" "$work/idents" |
+      comm -23 - "$work/macros" |
+      sed "s/^\(.*\)$/#define \1 $SYMBOL_PREFIX\1/"
+  } >"$out"
+  rm -rf "$work"
+}
