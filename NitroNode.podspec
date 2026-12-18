@@ -69,7 +69,7 @@ Pod::Spec.new do |s|
   deps_from_source = ENV['NITRONODE_DEPS_FROM_SOURCE'] == '1'
   Pod::UI.puts("[NitroNode] dependencies #{deps_from_source ? "from source" : "prebuilt"}")
   deps_release = "deps-apple-1"
-  deps_sha256 = "6f45d9d24abc539b1475374cb7a3b7929547b8c4a6995a6fc11e5e9b2d7edd57"
+  deps_sha256 = "702cae3731be8365c04244fe7517614af8968db06b598fec2ae06a582f3eb8d3"
   deps_dir = File.join(__dir__, "ios", "nitronode-deps")
   deps_stamp = File.join(deps_dir, ".sha256")
 

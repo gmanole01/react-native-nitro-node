@@ -48,7 +48,7 @@ logger.warn("[react-native-nitro-node] Has libsodium ${sodiumEnabled ? "enabled"
 // builds them from deps/ instead.
 def nitroNodeDepsFromSource = hasProperty('nitroNodeDepsFromSource') ? project.property('nitroNodeDepsFromSource').toBoolean() : false
 def nitroNodeDepsRelease = "deps-android-1"
-def nitroNodeDepsSha256 = "4d6a298ba159a94004bbc7f220b5be787e8673eaf0d6700a4de5dec5c9f4398d"
+def nitroNodeDepsSha256 = "cfa07b0f3b8199800b0bcb5ab949b4b0959a21dfc0d66fdc6a2d32a2fe371405"
 def nitroNodeDepsDir = file("nitronode-deps")
 
 if (!nitroNodeDepsFromSource) {
